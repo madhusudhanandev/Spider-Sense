@@ -18,7 +18,7 @@ def sanitize_ai_summary(summary: str) -> str:
     """Strip anything that looks like it could be a personal identifier the
     model echoed back (defense in depth; the model is instructed not to
     include private user details in `summary`)."""
-    return summary.strip()
+    return redact_text(summary.strip())
 
 
 def redact_text(text: str, keep_terms: list[str] | None = None) -> str:

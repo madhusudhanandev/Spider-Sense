@@ -24,6 +24,19 @@ logger = logging.getLogger("spidersense.api.analysis")
 router = APIRouter(prefix="/analyze", tags=["analysis"])
 
 
+async def _read_upload_limited(file: UploadFile, max_bytes: int, too_large_detail: str) -> bytes:
+    """Read an upload in chunks and stop as soon as it exceeds max_bytes,
+    instead of loading an arbitrarily large body into memory first."""
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=too_large_detail)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _attach_related_count(db: Session, result: AnalysisResult) -> AnalysisResult:
     incident = db.query(Incident).filter(Incident.id == result.incident_id).one_or_none()
     if incident is not None:
@@ -68,9 +81,7 @@ async def analyze_image(file: UploadFile = File(...), db: Session = Depends(get_
     if file.content_type not in settings.ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=415, detail=f"Unsupported image type: {file.content_type}")
 
-    content = await file.read()
-    if len(content) > settings.MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Image exceeds maximum upload size.")
+    content = await _read_upload_limited(file, settings.MAX_UPLOAD_MB * 1024 * 1024, "Image exceeds maximum upload size.")
 
     ocr_service = get_ocr_service()
     try:
@@ -96,9 +107,7 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
     if file.content_type not in settings.ALLOWED_AUDIO_TYPES:
         raise HTTPException(status_code=415, detail=f"Unsupported audio type: {file.content_type}")
 
-    content = await file.read()
-    if len(content) > settings.MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Audio exceeds maximum upload size.")
+    content = await _read_upload_limited(file, settings.MAX_UPLOAD_MB * 1024 * 1024, "Audio exceeds maximum upload size.")
 
     speech_service = get_speech_service()
     try:
