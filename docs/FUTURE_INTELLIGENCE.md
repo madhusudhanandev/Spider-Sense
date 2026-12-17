@@ -1,5 +1,7 @@
 # Future Campaign-Intelligence Architecture
 
+> **Status update (September 2026):** this document was written before Phase 4. Since then, embeddings, campaign clustering and mutation detection (new platforms and languages within a campaign) have been implemented in `backend/app/services/embeddings/` and `backend/app/services/intelligence/campaign_service.py`. Evolution drivers, any trained predictive model, variant prediction and early warning are still **not implemented**. The "suggested next mutation" endpoint is a frequency count over past campaign events.
+
 Phases 1-3 (implemented) are the **data-generation layer**. This document
 explains what Phase 4+ (not implemented) will build on top, and exactly
 which pieces of today's schema/services already exist to support it.
