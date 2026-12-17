@@ -1,508 +1,139 @@
-# 🕷️ Spider-Sense AI
+# Spider-Sense AI
 
-### From Scam Detection to Scam Intelligence
+Spider-Sense is a prototype for detecting scams and tracking them over time. You submit a suspicious message, link, screenshot or voice note. It returns a risk score with the evidence behind it and stores the result as a structured incident, so related reports can be linked.
 
-**Spider-Sense AI** is a multimodal scam-detection and threat-intelligence platform designed to go beyond answering **“Is this a scam?”**
+Four students built it in about a week (late August to early September 2026) for **HackVerse: Into the Web**, a hackathon run by the IEEE Robotics and Automation Society student chapter at VIT Chennai. It is a hackathon prototype, not a production system. The [Known limitations](#known-limitations) section lists what is incomplete.
 
-The goal is to understand **how scams behave, connect, evolve, and spread**.
+[Demo video](https://youtu.be/9SDbwBE58ZQ)
 
-> **Detect. Explain. Connect. Understand.**
+## The problem
 
-Built for **HackVerse: Into the Web**, conducted by the **IEEE Robotics and Automation Society VIT Chennai Student Chapter**.
+Scam messages are usually judged one at a time: is this message a scam, yes or no? That answer gives the user no reasons, and it ignores the fact that the same scam often reappears with a new link, on a new platform or in another language. Spider-Sense tries to:
 
----
+1. explain *why* something looks like a scam, using signals a person can check, and
+2. keep a structured record of each case, so later reports can be matched to earlier ones and grouped into campaigns.
 
-## 🕷️ What Makes Spider-Sense Different?
-
-Traditional scam detection often treats every suspicious message as an isolated event:
-
-> **Input → Detection → Risk Score**
-
-Spider-Sense takes a different approach.
-
-> **Input → Detection → Evidence → Incident → Correlation → Campaign → Evolution**
-
-Instead of only determining whether something is malicious, Spider-Sense builds structured intelligence around every analyzed threat.
-
-It can identify relationships between incidents, detect recurring patterns, connect related scam activity into campaigns, and analyze how scam techniques change over time.
-
-This forms the foundation of **Spider-Twin**, our AI-powered scam-intelligence agent designed to reason across incidents rather than treating each threat independently.
-
-The long-term vision is to move from **detecting individual scams to understanding the intelligence behind entire scam campaigns.**
-
----
-
-# 🚀 Key Features
-
-## 1. Multimodal Scam Detection
-
-Analyze suspicious content through a unified detection pipeline.
-
-* 📝 **Text analysis**
-* 🔗 **URL analysis**
-* 🖼️ **Image / screenshot analysis**
-* 🎙️ **Audio analysis**
-
-Different modalities are processed into structured evidence that can be used by the downstream intelligence pipeline.
-
----
-
-## 2. 🕷️ Spider-Twin AI Agent
-
-Spider-Twin is the intelligence layer of Spider-Sense.
-
-Rather than simply classifying individual inputs, it is designed to reason about:
-
-* Scam patterns
-* Related incidents
-* Recurring indicators
-* Threat relationships
-* Campaign behavior
-* Changes in scam techniques
-
-This allows Spider-Sense to treat scam activity as a **connected system rather than a collection of isolated detections.**
-
----
-
-## 3. Explainable Risk Analysis
-
-Spider-Sense doesn't just return a risk score.
-
-Each analysis can provide the evidence behind the assessment, including:
-
-* Detected indicators
-* Suspicious entities
-* Scam tactics
-* Requested actions
-* URL intelligence
-* Supporting evidence
-* Overall risk assessment
-
-This makes the result easier to understand and investigate.
-
----
-
-## 4. Incident Intelligence
-
-Every analysis can be transformed into a structured **Incident**.
-
-Instead of storing only:
+## How it works
 
 ```text
-message → scam
+text / URL / screenshot / audio
+        │
+        ▼
+pre-processing        OCR (Tesseract) for images, speech-to-text (Whisper) for audio
+        │
+        ▼
+analysis pipeline     backend/app/services/pipeline.py
+  ├─ URL analysis     heuristic checks on the URL string; no outbound requests
+  ├─ LLM analysis     structured JSON: category, tactics, requested actions, entities
+  └─ risk engine      rule-based 0–100 score with a per-signal breakdown
+        │
+        ▼
+PostgreSQL            incident, evidence, indicators, tactics, fingerprint, report
+        │
+        ▼  (only if the user chooses to share)
+community report  →  related-incident matching  →  campaign grouping
 ```
 
-Spider-Sense maintains structured threat information such as:
+The language model is one input to the pipeline, not the final judge. The URL facts are worked out first, without the model, and passed to it as context. Its JSON reply is checked against a Pydantic schema. The final score is calculated by the risk engine, where the model's confidence is just one capped term.
 
-```text
-Incident
-├── Evidence
-├── Indicators
-├── Tactics
-├── Requested Actions
-├── Scam Fingerprint
-├── Related Incidents
-└── Community Reports
-```
+## Components
 
-This creates a foundation for deeper threat correlation and intelligence.
+| Component | Location | Responsibility |
+|---|---|---|
+| API | `backend/app/api/routes/` | FastAPI routers for analysis, incidents, community reports, campaigns and health |
+| Analysis pipeline | `backend/app/services/pipeline.py` | Runs URL analysis, the LLM call and risk scoring, then saves the incident and its related records |
+| LLM providers | `backend/app/services/ai/` | OpenAI and Gemini implementations behind one interface, with a keyword-based mock fallback |
+| OCR / speech | `backend/app/services/ocr/`, `speech/` | Tesseract OCR and OpenAI Whisper, each with a mock fallback |
+| URL analysis | `backend/app/services/url_analysis/` | Checks for brand impersonation, suspicious keywords, URL shorteners and raw IP addresses |
+| Risk engine | `backend/app/services/risk_engine/` | Combines tactic, URL and credential/payment-request signals into a 0–100 score |
+| Related incidents | `backend/app/services/intelligence/similarity.py` | Matches on shared domains or phone numbers, then falls back to fuzzy text similarity (`difflib`) |
+| Campaigns | `backend/app/services/intelligence/campaign_service.py` | Embeds each shared report (Gemini embeddings), assigns it to the campaign with the nearest centroid by cosine similarity, or starts a new one; records new platforms and languages as campaign events |
+| Evolution patterns | `backend/app/services/intelligence/` | Counts how campaign events usually follow one another. The "suggested next mutation" endpoint reports the most common next event type; it is a frequency count, not a trained model |
+| Data model | `backend/app/models/` | SQLAlchemy models: `Incident`, `Evidence`, `Indicator`, `Tactic`, `ScamFingerprint`, `CommunityReport`, `Campaign`, `CampaignEvent` and others |
+| Frontend | `frontend/` | React and TypeScript (Vite, Tailwind) pages for analysis, incident detail, community feed and campaigns |
+| Spider-Twin agent | `spider-twin-agent/` | **Separate prototype, not connected to the main app.** Tracks follow-up messages and a victim's exposure for one case, and suggests investigation questions and recovery steps. Its stage detection and "next tactic" forecast are keyword rules and fixed thresholds, and cases are kept in memory |
 
----
+More detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## 5. 🌐 Community Threat Intelligence
+## Tech stack
 
-Users can optionally share analyzed threats with the community.
+- **Backend:** Python, FastAPI, SQLAlchemy, Pydantic, PostgreSQL
+- **AI services:** OpenAI or Gemini APIs for analysis, Gemini embeddings, Tesseract OCR, OpenAI Whisper
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS
+- **Agent prototype:** Python, FastAPI
 
-Shared incidents contribute to a collective intelligence layer that can help identify:
+## Running it locally
 
-* Emerging scams
-* Frequently reported threats
-* Recurring indicators
-* Related incidents
-* Trending scam activity
+You need Python 3.10+, Node.js and a PostgreSQL database. API keys are optional: without them, each AI service falls back to its mock version, so the app still runs end to end with simplified output.
 
-Community reports are sanitized before being incorporated into the intelligence layer.
-
----
-
-## 6. 🔗 Related Incident Detection
-
-New threats can be compared against previously observed incidents.
-
-Spider-Sense can identify similarities between reports and surface related incidents, helping investigators answer:
-
-> **“Have we seen something like this before?”**
-
-This allows individual detections to become part of a larger threat history.
-
----
-
-## 7. 🕸️ Campaign Intelligence
-
-Related scam incidents can be connected to identify larger campaigns.
-
-Instead of viewing:
-
-```text
-Scam A
-Scam B
-Scam C
-Scam D
-```
-
-as unrelated events, Spider-Sense can look for common characteristics and relationships:
-
-```text
-             Scam Campaign
-                  │
-        ┌─────────┼─────────┐
-        │         │         │
-      Scam A    Scam B    Scam C
-        │         │         │
-     Indicator  Indicator  Indicator
-```
-
-This helps provide a broader picture of how a scam campaign operates.
-
----
-
-## 8. 📈 Scam Evolution Analysis
-
-Scams rarely remain static.
-
-Attackers can modify:
-
-* Messages
-* URLs
-* Social-engineering techniques
-* Requested actions
-* Delivery methods
-* Other campaign indicators
-
-Spider-Sense analyzes these changes to help understand **how scam patterns evolve over time**.
-
-The goal is to move beyond recognizing known scams and toward understanding how attackers adapt.
-
----
-
-## 9. Multilayer Threat-Intelligence Architecture
-
-Spider-Sense combines multiple layers into a single pipeline:
-
-```text
-┌─────────────────────────────────────┐
-│          User Input                  │
-│ Text / URL / Image / Audio           │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│       Multimodal Processing          │
-│ OCR / STT / URL Analysis / Parsing   │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│        Evidence Extraction           │
-│ Indicators / Tactics / Actions       │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│         AI Analysis                  │
-│ Reasoning + Threat Classification    │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│       Deterministic Risk Layer       │
-│          Explainable Scoring         │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│        Incident Intelligence         │
-│ Fingerprints / Relationships / Data  │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│      Spider-Twin Intelligence        │
-│ Related Incidents / Campaigns        │
-│ Evolution / Threat Correlation       │
-└──────────────────┬──────────────────┘
-                   ↓
-┌─────────────────────────────────────┐
-│     Community Threat Intelligence    │
-└─────────────────────────────────────┘
-```
-
----
-
-# 🛠️ Tech Stack
-
-### Frontend
-
-* React
-* TypeScript
-* Vite
-* Modern responsive UI
-
-### Backend
-
-* Python
-* FastAPI
-* SQLAlchemy
-* PostgreSQL
-
-### AI & Analysis
-
-* LLM-powered analysis
-* Multimodal processing
-* OCR
-* Speech-to-text
-* URL reputation analysis
-* Structured threat extraction
-* Threat correlation
-
-### Architecture
-
-* REST APIs
-* Structured incident model
-* Evidence and indicator relationships
-* Community threat-intelligence layer
-* Deterministic risk assessment
-
----
-
-# 📁 Project Structure
-
-```text
-spider-sense/
-│
-├── backend/
-│   ├── app/
-│   │   ├── api/
-│   │   ├── core/
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   └── services/
-│   └── requirements.txt
-│
-├── frontend/
-│   ├── src/
-│   ├── public/
-│   └── package.json
-│
-├── data/
-│   └── synthetic sample data
-│
-└── docs/
-    ├── ARCHITECTURE.md
-    └── FUTURE_INTELLIGENCE.md
-```
-
----
-
-# ⚡ Quick Start
-
-## 1. Database
-
-Any PostgreSQL instance can be used locally, through Docker, or through a hosted PostgreSQL provider.
-
-Create a database:
+**Backend**
 
 ```bash
 createdb spidersense
-```
-
-Set the database connection in:
-
-```text
-backend/.env
-```
-
----
-
-## 2. Backend
-
-```bash
 cd backend
-
-python -m venv .venv
-source .venv/bin/activate
-```
-
-Windows:
-
-```bash
-.venv\Scripts\activate
-```
-
-Install dependencies:
-
-```bash
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-Configure environment variables:
-
-```bash
-cp .env.example .env
-```
-
-Then start the server:
-
-```bash
+cp .env.example .env        # set DATABASE_URL; optionally OPENAI_API_KEY or GEMINI_API_KEY
 uvicorn app.main:app --reload
 ```
 
-Backend:
+The API runs at `http://localhost:8000`, with interactive docs at `/docs`. Tables are created on startup.
 
-```text
-http://localhost:8000
-```
+To use Gemini for analysis or embeddings, also run `pip install google-genai` (it is not in `requirements.txt`) and set `AI_PROVIDER=gemini`. Set `OCR_PROVIDER=mock` if Tesseract is not installed.
 
-API documentation:
-
-```text
-http://localhost:8000/docs
-```
-
----
-
-## 3. Frontend
+**Frontend**
 
 ```bash
 cd frontend
-
 npm install
 cp .env.example .env
-npm run dev
+npm run dev                 # http://localhost:5173, proxies /api to the backend
 ```
 
-Frontend:
+**Spider-Twin agent (optional, standalone)**
 
-```text
-http://localhost:5173
+```bash
+cd spider-twin-agent
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8001
 ```
 
----
+**Tests**
 
-# 🔌 API Overview
+- `backend/tests/` has a single health-check smoke test (`pytest` from `backend/`).
+- `spider-twin-agent/tests/` has 14 tests for the agent prototype.
 
-```text
-POST   /api/analyze/text
-POST   /api/analyze/url
-POST   /api/analyze/image
-POST   /api/analyze/audio
+## API
 
-GET    /api/incidents/{id}
+All routes are under `/api`.
 
-POST   /api/incidents/{id}/community-report
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/analyze/text`, `/analyze/url`, `/analyze/image`, `/analyze/audio` | Analyse an input and store an incident |
+| GET | `/incidents/{id}` | Incident with indicators, tactics and report |
+| POST | `/incidents/{id}/community-report` | Share an incident and assign it to a campaign |
+| GET | `/community/reports`, `/community/stats`, `/community/related/{incident_id}` | Community feed, statistics, related reports |
+| GET | `/campaigns`, `/campaigns/{id}`, `/campaigns/{id}/suggested-next-mutation` | Campaigns and their events |
+| GET | `/intelligence/evolution-patterns` | Event-type patterns across campaigns |
+| GET | `/health` | Health check |
 
-GET    /api/community/reports
-GET    /api/community/stats
-GET    /api/community/related/{incident_id}
+## Known limitations
 
-GET    /api/health
-```
+- **Community evidence does not affect the score yet.** The risk engine has a community-evidence term, but the pipeline always passes zero related incidents.
+- **Redaction is not applied.** `backend/app/utils/sanitize.py` has a redaction helper for emails and phone numbers, but the community-sharing path does not call it.
+- **Speech-to-text uses the mock by default.** Set `SPEECH_PROVIDER=openai_whisper` with an OpenAI key to enable real transcription.
+- **URL analysis is heuristic only.** No reputation or domain-age lookup is wired in.
+- **The Spider-Twin agent is not integrated** with the main backend or frontend.
+- **Migrations:** the schema is created with `create_all`; there are no Alembic migrations.
+- **Testing is minimal**, and there is no evaluation of detection accuracy.
 
-Interactive API documentation is available at:
+## Team and contributions
 
-```text
-http://localhost:8000/docs
-```
+| Member | Main contributions (from commit history and the team's own account) |
+|---|---|
+| Kavya S | Most of the backend services and frontend, Gemini support, embeddings and campaign clustering |
+| Linus Rayar Manickam | Spider-Twin agent prototype |
+| Madhusudhanan Balaji | Repository setup and documentation; backend contributor <!-- TODO(Madhusudhanan): name the specific modules you worked on --> |
+| Advaith SJ | <!-- TODO: confirm contribution --> |
 
----
-
-# 🗄️ Data Model
-
-The threat-intelligence layer is built around structured entities including:
-
-* `User`
-* `Incident`
-* `Evidence`
-* `Indicator`
-* `IncidentIndicator`
-* `Tactic`
-* `IncidentTactic`
-* `IncidentRequestedAction`
-* `ScamFingerprint`
-* `IncidentReport`
-* `CommunityReport`
-
-This structure allows Spider-Sense to maintain relationships between individual analyses and larger threat patterns.
-
----
-
-# 🎯 Current Capabilities
-
-Spider-Sense currently supports:
-
-* ✅ Multimodal scam detection
-* ✅ Text analysis
-* ✅ URL analysis
-* ✅ Image / screenshot analysis
-* ✅ Audio analysis
-* ✅ Explainable risk scoring
-* ✅ Structured incident generation
-* ✅ Scam fingerprints
-* ✅ Indicator and tactic extraction
-* ✅ Related incident detection
-* ✅ Community threat intelligence
-* ✅ Trending threat intelligence
-* ✅ Campaign intelligence
-* ✅ Scam evolution analysis
-* ✅ Spider-Twin AI intelligence layer
-
----
-
-# 🔭 What's Next?
-
-Spider-Sense is actively being improved.
-
-Future development is focused on:
-
-* Improving AI reasoning and accuracy
-* Strengthening threat correlation
-* Improving campaign-level intelligence
-* Making Spider-Twin more capable
-* Improving scam evolution analysis
-* Building stronger predictive capabilities
-* Expanding the community intelligence layer
-* Improving the overall user experience
-
-The broader goal is to create a system that doesn't just recognize today's scams, but **learns from the relationships and evolution of threats to better understand what comes next.**
-
----
-
-# 🎥 Working Demo
-
-[Watch the Spider-Sense Demo](https://youtu.be/9SDbwBE58ZQ)
-
----
-
-# 🕷️ Vision
-
-Scams evolve.
-
-A detection system that only recognizes previously seen patterns will always be playing catch-up.
-
-**Spider-Sense is being built around a different idea:**
-
-> **Don't just ask whether a message is a scam. Understand the threat behind it.**
-
-Connect incidents.
-Identify campaigns.
-Track evolution.
-Build collective intelligence.
-
-**From scam detection to scam intelligence.** 🕷️
-
----
-
-## 👥 Team
-
-Built by:
-
-* **Madhusudhanan Balaji**
-* **Advaith SJ**
-* **Kavya S**
-* **Linus Rayar Manickam**
-
-Built for **HackVerse: Into the Web** by the **IEEE Robotics and Automation Society VIT Chennai Student Chapter**.
+Some of the code was written with AI coding assistants.
