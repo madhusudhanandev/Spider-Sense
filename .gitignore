@@ -24,3 +24,7 @@ frontend/.env
 
 # --- Alembic (keep versions, ignore local scratch) ---
 backend/alembic/*.pyc
+
+# --- Logs ---
+*.log
+server_log.txt
